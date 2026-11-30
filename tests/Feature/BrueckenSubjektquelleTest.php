@@ -684,3 +684,51 @@ it('reicht die übrigen Felder in extra durch, statt sie wegzuwerfen', function 
         ->and($aufgabe->extra)->not->toHaveKey('status')
         ->and($aufgabe->extra)->not->toHaveKey('title');
 });
+
+/**
+ * Ein System, das im fragenden Produkt ein MODUL ist, bekommt keine Quelle
+ * (Manager #10343).
+ *
+ * Der Manager führt CRM und Verwaltung seit #10191 als Module. Deren Aufgaben
+ * liegen schon in seiner eigenen Tabelle; über die Brücke kämen sie ein
+ * zweites Mal — oder als „antwortet gerade nicht", weil das alte System
+ * gesperrt ist. Welche Systeme das sind, weiss nur das Produkt, deshalb gibt
+ * es die Prüfung mit, so wie Kalender und Posteingang es dort schon tun.
+ */
+it('lässt Systeme aus, die das Produkt selbst führt', function () {
+    bitteEingerichtet();
+
+    AiBrain::shouldReceive('anbieterMitGrund')->andReturn(anbieterAntwort([
+        ['slug' => 'peppermint-crm', 'key' => 'crm', 'label' => 'CRM'],
+        ['slug' => 'ai-brain-zwei', 'key' => 'zwei', 'label' => 'Zwei'],
+        ['slug' => 'peppermint-verwaltung', 'key' => 'verwaltung', 'label' => 'Verwaltung'],
+    ]));
+
+    $gefragt = [];
+    $register = new TaskSourceRegistry;
+
+    $angemeldet = (new BrueckenSubjektquellen(auslassen: function (string $slug) use (&$gefragt): bool {
+        $gefragt[] = $slug;
+
+        return str_starts_with($slug, 'peppermint-');
+    }))->melden($register);
+
+    // Gefragt wird nach dem SLUG — das ist der Name, unter dem das Produkt
+    // seine Module kennt, nicht der kurze Schlüssel der Anzeige.
+    expect($angemeldet)->toBe(1)
+        ->and(array_keys($register->all()))->toBe(['zwei'])
+        ->and($gefragt)->toBe(['peppermint-crm', 'ai-brain-zwei', 'peppermint-verwaltung']);
+});
+
+it('lässt ohne Prüfung jedes antwortende System zu — die Vorgabe der übrigen Produkte', function () {
+    bitteEingerichtet();
+
+    AiBrain::shouldReceive('anbieterMitGrund')->andReturn(anbieterAntwort([
+        ['slug' => 'peppermint-crm', 'key' => 'crm', 'label' => 'CRM'],
+        ['slug' => 'peppermint-verwaltung', 'key' => 'verwaltung', 'label' => 'Verwaltung'],
+    ]));
+
+    $register = new TaskSourceRegistry;
+
+    expect((new BrueckenSubjektquellen)->melden($register))->toBe(2);
+});

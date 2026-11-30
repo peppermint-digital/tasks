@@ -94,10 +94,20 @@ final class BrueckenSubjektquellen implements MeldetQuellenAn
      * @param  string|null  $wache  Die Wache, die „ist jemand angemeldet"
      *                              beantwortet. `null` = die Vorgabe der
      *                              Anwendung.
+     * @param  (\Closure(string): bool)|null  $auslassen  Slug => true heisst:
+     *                                                 dieses System bekommt
+     *                                                 hier keine Quelle.
+     *
+     * Für ein Produkt, das ein Nachbarsystem als MODUL führt (Manager #10343):
+     * Dessen Aufgaben liegen schon im Haus, über die Brücke kämen sie doppelt
+     * oder als Ausfall des gesperrten Altsystems. Welche Systeme das sind, weiss
+     * nur das Produkt — Kalender und Posteingang filtern dort genauso. `null`
+     * lässt jedes antwortende System zu, wie bisher.
      */
     public function __construct(
         private readonly array $farben = [],
         private readonly ?string $wache = null,
+        private readonly ?\Closure $auslassen = null,
     ) {}
 
     public function anmelden(TaskSourceRegistry $register): void
@@ -155,6 +165,10 @@ final class BrueckenSubjektquellen implements MeldetQuellenAn
         // bestehenden Oberflächen nichts verschiebt; was nur Personen führt,
         // kommt dahinter.
         foreach ($subjekte + $personen as $slug => $anbieter) {
+            if ($this->auslassen !== null && ($this->auslassen)((string) $slug)) {
+                continue;
+            }
+
             $register->register(new BrueckenSubjektquelle(
                 slug: $slug,
                 // Der kurze Schlüssel und die kurze Beschriftung kommen aus der

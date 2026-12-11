@@ -19,9 +19,8 @@ use Peppermint\Tasks\Exceptions\InvalidTimeSpan;
  *   anlegt, legt ihn fuer sich an — alles andere waere das Recht, jemandem
  *   etwas in den Kalender zu schreiben, und das hat die Weboberflaeche daneben
  *   auch nicht."
- * - {@see BrueckenSubjektquelle::tasks()}: "Die handelnde Person reist am
- *   Komm-Layer mit … Eine Kennung im Argument waere die Einladung, nach
- *   fremden Aufgaben zu fragen."
+ * - an identifier in the argument would be the invitation to ask for somebody
+ *   else's tasks.
  * - `peppermint-crm/app/Mcp/Tools/ListCalendarEventsTool.php:17-28`: ownership
  *   instead of roles, and the lesson from Bug #657.
  *

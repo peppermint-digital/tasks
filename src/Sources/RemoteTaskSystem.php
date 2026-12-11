@@ -10,9 +10,8 @@ namespace Peppermint\Tasks\Sources;
  * The mechanics of turning another system's tasks into a readable list are the
  * same in every application: ask, translate, tell an outage from an empty
  * answer, resolve the person. The WAY there is not — AI Brain calls its
- * connected products through its own gateway, a product calls through the
- * bridge (`AiBrain::gateway(...)`), and whoever has neither calls something
- * else.
+ * connected products through its own gateway, a product calls the other one
+ * directly, and whoever has neither calls something else.
  *
  * Were the way inside the source, the source would exist twice. Were the hub's
  * types inside the package (`ConnectedProduct`, `ProductGateway`), every other

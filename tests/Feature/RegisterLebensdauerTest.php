@@ -1,28 +1,17 @@
 <?php
 
-use Illuminate\Support\Facades\Auth;
-use Peppermint\AiBrainBridge\AiBrainManager;
-use Peppermint\AiBrainBridge\Auth\OAuthTokenProvider;
-use Peppermint\AiBrainBridge\Events\EventPublisher;
-use Peppermint\AiBrainBridge\Facades\AiBrain;
-use Peppermint\AiBrainBridge\Verbund\Bruecke;
-use Peppermint\Tasks\Sources\BrueckenSubjektquelle;
-use Peppermint\Tasks\Sources\BrueckenSubjektquellen;
 use Peppermint\Tasks\Sources\TaskSourceRegistry;
+use Peppermint\Tasks\Tests\Support\ErfundenerAnmelder;
 use Peppermint\Tasks\Tests\Support\Person;
 
 /*
  * Die LEBENSDAUER des Quellenregisters (Bug #1479).
  *
- * Nicht zu verwechseln mit `AnbieterMerkerTest` (#1469): Dort geht es um die
- * ZAHL der Netzaufrufe INNERHALB einer Anfrage. Hier geht es darum, wie lange
- * das Register ueberhaupt lebt — zwei Fragen, die sich leicht vermischen.
- *
  * ## Was hier festgenagelt wird
  *
  * Das Register war bis zum 17.11.2026 `singleton()` gebunden, und sein INHALT
- * haengt am angemeldeten Nutzer: `BrueckenSubjektquellen::melden()` fragt erst
- * die Wache und meldet ohne Person null Quellen. Unter PHP-FPM war das
+ * kann am angemeldeten Nutzer haengen: Ein Anmelder (`MeldetQuellenAn`) meldet
+ * ohne Person null Quellen. Unter PHP-FPM war das
  * folgenlos, weil der Container je Anfrage neu entsteht. Unter Octane lebt ein
  * Singleton so lange wie der Arbeiter — Stunden:
  *
@@ -51,86 +40,23 @@ use Peppermint\Tasks\Tests\Support\Person;
  * 17.11.2026 im Baum). Es gibt im Framework genau diese zwei Aufrufer. Ein
  * Test braucht also kein Octane, um die Anfragegrenze nachzustellen — er
  * braucht den Haken, an dem sie haengt.
- *
- * ## Und warum das heute in keinem Produkt auftritt
- *
- * ai-brain faehrt Octane, meldet `BrueckenSubjektquellen` aber nicht an;
- * Manager, CRM und Verwaltung melden sie an und fahren kein Octane. Die beiden
- * Bedingungen treffen sich nirgends. Es war nicht sicher GEBAUT, sondern
- * sicher AUFGESTELLT — und das haelt nur, solange die Aufstellung gleich
- * bleibt. Diese Datei ist der Grund, warum das beim naechsten Umbau auffaellt.
  */
 
 /**
- * Eine eingerichtete Bruecke, und auf Wunsch jemand davor.
+ * Das Register so verdrahten, wie ein Produkt es tut: ueber die Konfiguration.
  *
- * Wortgleich zu `bitteEingerichtet()` in `BrueckenSubjektquelleTest` und
- * `merkerEingerichtet()` in `AnbieterMerkerTest` — und aus demselben Grund
- * eine ECHTE Instanz statt einer Attrappe: `Bruecke::eingerichtet()` fragt, ob
- * sich der Manager AUFLOESEN laesst, und Mockery kann dieselbe Mock-Klasse
- * nicht zweimal im Prozess erzeugen.
- *
- * Angemeldet wird hier ausdruecklich NICHT: Welcher Test wen anmeldet, ist in
- * dieser Datei die ganze Frage.
+ * Person 1 sieht CRM und Manager, Person 2 die Verwaltung, niemand sieht nichts.
  */
-function lebensdauerEingerichtet(): void
-{
-    Bruecke::vergessen();
-
-    $tokens = new OAuthTokenProvider([]);
-
-    app()->instance(AiBrainManager::class, new AiBrainManager(
-        config: [],
-        tokens: $tokens,
-        publisher: new EventPublisher([], $tokens, 'tasks-test'),
-    ));
-}
-
-/** Das Register so verdrahten, wie ein Produkt es tut: ueber die Konfiguration. */
 function lebensdauerQuellenAngemeldet(): void
 {
-    config()->set('tasks.sources', [BrueckenSubjektquellen::class]);
+    ErfundenerAnmelder::$je = [1 => ['crm', 'manager'], 2 => ['verwaltung']];
+    ErfundenerAnmelder::$gefragt = 0;
+
+    config()->set('tasks.sources', [ErfundenerAnmelder::class]);
 
     // Falls in diesem Test schon einmal aufgeloest: Die Konfiguration wirkt
     // nur auf eine Bindung, die noch nicht aufgeloest ist.
     app()->forgetInstance(TaskSourceRegistry::class);
-}
-
-/**
- * Zaehlt jeden Gang ueber die Leitung mit und antwortet je ANGEMELDETER PERSON
- * verschieden.
- *
- * Die Unterscheidung nach `Auth::id()` ist nicht erfunden, sondern genau das,
- * was das Faehigkeits-Register in Brain tut: Es nennt nur Systeme, fuer die
- * DIESE Person freigeschaltet ist. Ohne diese Abhaengigkeit waere der ganze
- * Fehler nicht moeglich — und ein Test, der sie nicht nachstellt, koennte den
- * Personenwechsel gar nicht sehen.
- *
- * Gezaehlt wird mit einem eigenen Zaehler und nicht mit `->once()`: Eine
- * Mockery-Erwartung faellt erst beim Aufraeumen um und sagt dann „received 2
- * times" — die ZAHL stuende damit in der Fehlermeldung statt im Test. Dieselbe
- * Begruendung wie bei `merkerZaehler()`.
- */
-function lebensdauerZaehler(?int &$aufrufe): void
-{
-    $aufrufe = 0;
-
-    AiBrain::shouldReceive('anbieterMitGrund')->andReturnUsing(anbieterAntwortend(function () use (&$aufrufe): array {
-        $aufrufe++;
-
-        return match (Auth::id()) {
-            1 => [
-                ['slug' => 'peppermint-crm', 'key' => 'crm', 'label' => 'CRM'],
-                ['slug' => 'peppermint-manager', 'key' => 'manager', 'label' => 'Manager'],
-            ],
-            2 => [
-                ['slug' => 'peppermint-verwaltung', 'key' => 'verwaltung', 'label' => 'Verwaltung'],
-            ],
-            // Ohne Person wird gar nicht erst gefragt — kaeme es hier doch an,
-            // waere die Wache der Fehler und nicht die Bindung.
-            default => [],
-        };
-    }));
 }
 
 /** Person A. */
@@ -139,17 +65,11 @@ function lebensdauerPersonA(): Person
     return new Person(['id' => 1, 'name' => 'Bastian']);
 }
 
-/** Person B — mit einer ANDEREN Freigabeliste, siehe `lebensdauerZaehler()`. */
+/** Person B — mit einer ANDEREN Freigabeliste, siehe `lebensdauerQuellenAngemeldet()`. */
 function lebensdauerPersonB(): Person
 {
     return new Person(['id' => 2, 'name' => 'Niklas']);
 }
-
-afterEach(function () {
-    // Die Bruecke merkt ihre Antwort statisch. Ohne das Vergessen truege der
-    // naechste Test die Antwort des vorigen.
-    Bruecke::vergessen();
-});
 
 /**
  * 1. Die alte Falle: erst ohne Anmeldung, dann mit.
@@ -159,9 +79,7 @@ afterEach(function () {
  * Antwort einer Anfrage, in der niemand angemeldet war.
  */
 it('traegt nach einer Anfrage OHNE Anmeldung nicht die leere Liste weiter', function () {
-    lebensdauerEingerichtet();
     lebensdauerQuellenAngemeldet();
-    lebensdauerZaehler($aufrufe);
 
     // --- Anfrage 1: niemand angemeldet. Kein `actingAs`, und das ist hier
     // eine echte Aussage: Die `TestCase` des Pakets meldet NIEMANDEN an, es
@@ -170,11 +88,6 @@ it('traegt nach einer Anfrage OHNE Anmeldung nicht die leere Liste weiter', func
     // nicht" keine Aussage und der Test muss sie WEGNEHMEN). Gegengeprueft am
     // 17.11.2026 an `tests/TestCase.php` und `tests/Pest.php`.
     expect(app(TaskSourceRegistry::class)->all())->toBe([]);
-
-    // Und zwar leer, weil die Wache vor der Leitung steht, nicht weil die
-    // Gegenseite nichts gemeldet hat. Ohne diese Zeile waeren die beiden
-    // Gruende nicht zu unterscheiden.
-    expect($aufrufe)->toBe(0, 'Ohne Person darf gar nicht gefragt werden.');
 
     // --- Anfrageende. Genau der Griff, den Octane hier tut.
     app()->forgetScopedInstances();
@@ -185,8 +98,7 @@ it('traegt nach einer Anfrage OHNE Anmeldung nicht die leere Liste weiter', func
     // Das Entscheidende. Mit `singleton()` stuende hier `[]`, und zwar ohne
     // jede Fehlermeldung: Die fremden Systeme waeren fuer diesen Arbeiter
     // verschwunden.
-    expect(array_keys(app(TaskSourceRegistry::class)->all()))->toBe(['crm', 'manager'])
-        ->and($aufrufe)->toBe(2, 'Ein Aufruf je Vorgang, in der zweiten Anfrage.');
+    expect(array_keys(app(TaskSourceRegistry::class)->all()))->toBe(['crm', 'manager']);
 });
 
 /**
@@ -198,9 +110,7 @@ it('traegt nach einer Anfrage OHNE Anmeldung nicht die leere Liste weiter', func
  * gebaut wird, auch wenn in der vorigen schon etwas drinstand.
  */
 it('baut die Liste nach einem Personenwechsel neu, statt die der vorigen Person zu zeigen', function () {
-    lebensdauerEingerichtet();
     lebensdauerQuellenAngemeldet();
-    lebensdauerZaehler($aufrufe);
 
     // --- Anfrage 1: Person A. Sie ist fuer CRM und Manager freigeschaltet.
     test()->actingAs(lebensdauerPersonA());
@@ -221,19 +131,16 @@ it('baut die Liste nach einem Personenwechsel neu, statt die der vorigen Person 
 /**
  * 3. Die Kosten, gezaehlt — nicht behauptet.
  *
- * `scoped()` heisst: Der Anmelder fragt je ANFRAGE neu ueber die Leitung. Das
+ * `scoped()` heisst: Der Anmelder fragt je ANFRAGE neu. Das
  * ist der Preis des Fixes, und er gehoert gemessen, weil `singleton()` genau
  * mit dieser Ersparnis begruendet war („Wer keine Quellen braucht, zahlt
  * nichts").
  *
- * Festgenagelt wird: EIN Aufruf je Vorgang und Anfrage — nicht je Aufloesung
- * des Registers und nicht je Quelle. Zusammen mit dem Merker aus #1469 bleibt
- * ein ganzer Seitenaufbau damit bei zwei Aufrufen, wie vorher.
+ * Festgenagelt wird: EINE Frage je Anfrage — nicht je Aufloesung des Registers
+ * und nicht je Quelle.
  */
-it('kostet je Anfrage genau einen Netzaufruf je Vorgang, egal wie oft das Register gefragt wird', function () {
-    lebensdauerEingerichtet();
+it('fragt den Anmelder je Anfrage genau einmal, egal wie oft das Register gefragt wird', function () {
     lebensdauerQuellenAngemeldet();
-    lebensdauerZaehler($aufrufe);
 
     test()->actingAs(lebensdauerPersonA());
 
@@ -245,10 +152,10 @@ it('kostet je Anfrage genau einen Netzaufruf je Vorgang, egal wie oft das Regist
     expect(app(TaskSourceRegistry::class))->toBe($erstes, 'Innerhalb einer Anfrage dasselbe Register.')
         ->and(app(TaskSourceRegistry::class))->toBe($erstes);
 
-    expect(array_keys($erstes->forPersons()))->toBe(['crm', 'manager'])
-        ->and(array_keys($erstes->forSubjects()))->toBe(['crm', 'manager']);
+    expect(array_keys($erstes->forPersons()))->toBe(['crm', 'manager']);
+    $erstes->forSubjects();
 
-    expect($aufrufe)->toBe(2, 'Zwei Vorgaenge, zwei Aufrufe — und nur die.');
+    expect(ErfundenerAnmelder::$gefragt)->toBe(1, 'Eine Anfrage, eine Frage.');
 
     // --- Anfrageende. Jetzt, und nur jetzt, wird wieder gezahlt.
     app()->forgetScopedInstances();
@@ -257,10 +164,10 @@ it('kostet je Anfrage genau einen Netzaufruf je Vorgang, egal wie oft das Regist
     $zweites->forPersons();
     $zweites->forSubjects();
 
-    // Ein ANDERES Register und genau zwei weitere Aufrufe. Mit `singleton()`
-    // stuende hier dasselbe Register und 2 — das waere billiger und falsch.
+    // Ein ANDERES Register und genau eine weitere Frage. Mit `singleton()`
+    // stuende hier dasselbe Register und 1 — das waere billiger und falsch.
     expect($zweites)->not->toBe($erstes)
-        ->and($aufrufe)->toBe(4, 'Je Anfrage zwei, nicht je Aufloesung zwei.');
+        ->and(ErfundenerAnmelder::$gefragt)->toBe(2, 'Je Anfrage einmal, nicht je Aufloesung.');
 });
 
 /**
@@ -276,18 +183,12 @@ it('kostet je Anfrage genau einen Netzaufruf je Vorgang, egal wie oft das Regist
  * Person handelt, sonst die leere Liste des Vorgaengers bekaeme.
  */
 it('gibt einer Aufgabe im Arbeiter nicht die leere Liste der vorigen Aufgabe', function () {
-    lebensdauerEingerichtet();
     lebensdauerQuellenAngemeldet();
-    lebensdauerZaehler($aufrufe);
 
     // --- Aufgabe 1: ohne Person, der Normalfall im Arbeiter.
     //
-    // Diese Zeile prueft NICHT die Wache — das tut Test 1 mit dem Zaehler, und
-    // zwar als einziger. Gemessen bei der Mutationsprobe am 17.11.2026: Nimmt
-    // man den Wache-Riegel heraus, bleibt diese Zeile gruen, weil die Attrappe
-    // ohne Person ohnehin eine leere Liste meldet (`default => []`). Der
-    // zweite Riegel verdeckt den ersten. Behauptet wird hier allein, dass
-    // Aufgabe 2 nicht bekommt, was Aufgabe 1 hinterlassen hat.
+    // Behauptet wird allein, dass Aufgabe 2 nicht bekommt, was Aufgabe 1
+    // hinterlassen hat.
     expect(app(TaskSourceRegistry::class)->all())->toBe([]);
 
     // --- Der Griff zwischen zwei Aufgaben, siehe QueueServiceProvider.

@@ -28,7 +28,7 @@ use RuntimeException;
  * ersetzen: true)`.
  *
  * Die Meldung nennt BEIDE Klassen. „Der Schlüssel crm ist belegt" schickt
- * jemanden suchen; „BrueckenSubjektquelle steht dort, RemoteTaskSource wollte
+ * jemanden suchen; „LokaleQuelle steht dort, RemoteTaskSource wollte
  * hin" sagt in einer Zeile, was passiert ist.
  */
 final class SourceKeyTaken extends RuntimeException

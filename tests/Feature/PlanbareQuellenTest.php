@@ -1,14 +1,7 @@
 <?php
 
-use Peppermint\AiBrainBridge\AiBrainManager;
-use Peppermint\AiBrainBridge\Auth\OAuthTokenProvider;
-use Peppermint\AiBrainBridge\Events\EventPublisher;
-use Peppermint\AiBrainBridge\Facades\AiBrain;
-use Peppermint\AiBrainBridge\Verbund\Bruecke;
 use Peppermint\Tasks\Exceptions\ForeignSourceFailed;
 use Peppermint\Tasks\Exceptions\InvalidTimeSpan;
-use Peppermint\Tasks\Sources\BrueckenSubjektquelle;
-use Peppermint\Tasks\Sources\BrueckenSubjektquellen;
 use Peppermint\Tasks\Sources\PlannedBlock;
 use Peppermint\Tasks\Sources\PlansForeignTasks;
 use Peppermint\Tasks\Sources\RemoteTaskSource;
@@ -24,8 +17,8 @@ use Peppermint\Tasks\Tests\Support\Person;
 /*
 | Eine fremde Aufgabe einplanen — der Vertrag (#9898, Schritt 1).
 |
-| Bis zum 16.11.2026 konnte ueber die Bruecke kein Produkt in ein anderes
-| schreiben: `BrueckenSubjektquelle` war rein lesend, und die schreibende
+| Bis zum 16.11.2026 konnte kein Produkt in ein anderes schreiben: Die Quellen
+| waren rein lesend, und die schreibende
 | Haelfte eines Aufgabenvertrags gab es im ganzen Verbund nur in AI Brain —
 | der Nabe, nicht einem Produkt. Eine Maske, die „welches System, dann welche
 | Aufgabe" fragt, endete damit genau dort, wo sie den Zeitraum hinschreiben
@@ -42,90 +35,11 @@ use Peppermint\Tasks\Tests\Support\Person;
 | Trefferliste blieb leer. Ohne Waechtertest ist die Entscheidung eine Meinung.
 */
 
-/**
- * Tut so, als wäre die Brücke eingerichtet — und als sässe jemand davor.
- *
- * Eigene Fassung und nicht die aus `BrueckenSubjektquelleTest`: Pest lädt alle
- * Testdateien in denselben Prozess, aber ein Lauf über NUR diese Datei lädt die
- * andere nicht — und eine Datei, die sich allein nicht ausführen lässt, ist die
- * Datei, die beim nächsten Einzelnachweis im Weg steht.
- */
-function planungBereit(): void
-{
-    Bruecke::vergessen();
-    test()->actingAs(new Person(['id' => 1, 'name' => 'Bastian']));
-
-    $tokens = new OAuthTokenProvider([]);
-
-    app()->instance(AiBrainManager::class, new AiBrainManager(
-        config: [],
-        tokens: $tokens,
-        publisher: new EventPublisher([], $tokens, 'tasks-test'),
-    ));
-}
-
-/**
- * Die drei Vorgänge, die ein antwortendes System melden kann.
- *
- * @param  array<int, string>  $vorgaenge
- */
-function registerMeldet(array $systeme, array $vorgaenge): void
-{
-    $zeilen = array_map(
-        static fn (string $slug) => ['slug' => $slug, 'key' => $slug, 'label' => ucfirst($slug)],
-        $systeme,
-    );
-
-    foreach ($vorgaenge as $vorgang) {
-        AiBrain::shouldReceive('anbieterMitGrund')->with($vorgang)->andReturn(anbieterAntwort($zeilen));
-    }
-
-    // Was nicht ausdrücklich genannt ist, bedient niemand. Ohne diese Zeile
-    // antwortet die Attrappe auf einen nicht erwarteten Vorgang mit einem
-    // Fehler statt mit „keiner" — und der Test prüfte dann die Attrappe.
-    AiBrain::shouldReceive('anbieterMitGrund')->andReturn(anbieterAntwort([]));
-}
-
-afterEach(function () {
-    // Die Brücke merkt ihre Antwort für die Dauer eines Aufrufs. Ohne das
-    // Vergessen trüge der nächste Test die Antwort des vorigen.
-    Bruecke::vergessen();
-});
-
 /*
 |--------------------------------------------------------------------------
 | Der Wächter — über jede registrierte Quelle, nicht über eine erfundene
 |--------------------------------------------------------------------------
 */
-
-it('traegt den Planungsvertrag an JEDER Quelle, die das Paket wirklich anmeldet', function () {
-    planungBereit();
-
-    // Der echte Anmeldeweg, nicht eine Attrappe: `BrueckenSubjektquellen`
-    // ist die Stelle, über die ein Produkt seine Fremdquellen bekommt. Ein
-    // Wächter, der eine selbstgebaute Quelle prüft, prüft die eigene Annahme.
-    registerMeldet(
-        ['peppermint-crm', 'peppermint-manager', 'peppermint-verwaltung'],
-        [BrueckenSubjektquelle::CAPABILITY, BrueckenSubjektquelle::CAPABILITY_PERSON],
-    );
-
-    $register = new TaskSourceRegistry;
-    $angemeldet = (new BrueckenSubjektquellen)->melden($register);
-
-    // Die Untergrenze zuerst. Ein Wächter über eine leere Menge ist immer
-    // grün und deckt nichts ab — und genau das passiert, wenn der Anmeldeweg
-    // sich ändert und niemand nachsieht.
-    expect($angemeldet)->toBe(3, 'Ohne angemeldete Quellen prueft dieser Waechter nichts.');
-
-    $ohneVertrag = array_keys(array_filter(
-        $register->all(),
-        static fn (TaskSource $quelle) => ! $quelle instanceof PlansForeignTasks,
-    ));
-
-    expect($ohneVertrag)->toBe([],
-        'Eine angemeldete Bruecken-Quelle ohne Planungsvertrag nimmt der Maske lautlos '
-        .'den Zeitraum-Schritt weg: die Systemliste steht da, der Schritt danach fehlt.');
-});
 
 it('nennt jede ausgelieferte Quellenklasse entweder planbar oder ausdruecklich nicht', function () {
     // Die gelesene Menge wird AUFGEZAEHLT und nicht geraten — rekursiv über
@@ -134,7 +48,8 @@ it('nennt jede ausgelieferte Quellenklasse entweder planbar oder ausdruecklich n
     // dann festhalten — und die gelesene Menge hinterfragen").
     $gefunden = quellenklassenDesPakets();
 
-    expect(count($gefunden))->toBeGreaterThan(1,
+    expect($gefunden)->toContain(RemoteTaskSource::class);
+    expect(count($gefunden))->toBeGreaterThan(0,
         'Findet der Waechter fast nichts, zeigt er ins Leere — etwa nach einer Umbenennung.');
 
     expect(pruefePlanungsvertrag($gefunden))->toBe([],
@@ -260,8 +175,7 @@ it('nennt ein System planbar, auch wenn es gerade nicht erreichbar ist — der G
     //
     // „Laesst sich aus diesem System ueberhaupt einplanen?" ist lokal und
     // statisch — `instanceof` —, und „hat es geklappt?" beantwortet der
-    // Versuch, samt Grund. Der Vier-Lagen-Test unten weist das an der echten
-    // Brueckenquelle nach.
+    // Versuch, samt Grund. 
     $register = new TaskSourceRegistry;
     $register->register(new ErfundenePlanquelle('weg', verfuegbar: false));
 
@@ -308,101 +222,6 @@ it('wirft bei einem Vorgang, den es nicht gibt, statt eine leere Liste zu liefer
     expect(fn () => $register->plannableFor('tasks.schedule.list'))
         ->toThrow(InvalidArgumentException::class);
 });
-
-/*
-|--------------------------------------------------------------------------
-| Vier Lagen, eine Antwort vorher, vier Gruende beim Versuch (#10056)
-|--------------------------------------------------------------------------
-|
-| Ueber die Bruecke liefert `providers()` in vier Lagen dasselbe: eine leere
-| Liste. Nabe weg, Freigabe weg, Faehigkeit fehlt — und nur die vierte Lage,
-| „alles in Ordnung", unterscheidet sich. Eine Vorpruefung ueber diesen Weg
-| bildet drei Gruende auf einen ab.
-|
-| Nach der Umstellung muss `plannable()` in ALLEN VIER Lagen dieselbe Antwort
-| geben, ohne das Netz zu fragen, und der Unterschied wird erst beim Versuch
-| sichtbar: als Fehlerklasse, die die Maske in vier Saetze uebersetzt.
-*/
-
-dataset('lagen der nabe', [
-    'Nabe weg' => [
-        [],
-        ['ok' => false, 'error' => SourceFailure::UNREACHABLE, 'message' => 'AI Brain nicht erreichbar: Connection refused'],
-        SourceFailure::UNREACHABLE,
-    ],
-    'Freigabe weg' => [
-        [],
-        ['ok' => false, 'error' => SourceFailure::NOT_ALLOWED, 'message' => 'Fuer „tasks.schedule.create" ist dieses System nicht freigeschaltet.'],
-        SourceFailure::NOT_ALLOWED,
-    ],
-    'Faehigkeit fehlt' => [
-        [],
-        ['ok' => false, 'error' => SourceFailure::NOT_OFFERED, 'message' => '„tasks.schedule.create" bietet dieses System nicht an.'],
-        SourceFailure::NOT_OFFERED,
-    ],
-    'alles in Ordnung' => [
-        [['slug' => 'peppermint-crm', 'key' => 'crm', 'label' => 'CRM']],
-        ['ok' => true, 'data' => [
-            'id' => 42,
-            'title' => 'Angebot Meier',
-            'starts_at' => '2026-11-17T09:00:00+01:00',
-            'ends_at' => '2026-11-17T11:00:00+01:00',
-            'kind' => 'crm_task',
-        ]],
-        null,
-    ],
-]);
-
-it('gibt in jeder Lage der Nabe dieselbe Antwort auf „planbar?" und zeigt den Unterschied erst beim Versuch', function (array $anbieter, array $antwort, ?string $grund) {
-    planungBereit();
-
-    // Jede Frage an das Register wird mitgeschrieben. `plannable()` darf
-    // keine stellen — nicht weil es teuer waere, sondern weil die Antwort
-    // dort in drei von vier Lagen luegt.
-    $gefragt = [];
-    AiBrain::shouldReceive('anbieterMitGrund')->andReturnUsing(anbieterAntwortend(function (string $vorgang) use (&$gefragt, $anbieter) {
-        $gefragt[] = $vorgang;
-
-        return $anbieter;
-    }));
-    AiBrain::shouldReceive('gateway')->andReturn($antwort);
-
-    $register = new TaskSourceRegistry;
-    $register->register(new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'));
-
-    // VORHER: in allen vier Lagen dieselbe Antwort, und kein Netz.
-    expect(array_keys($register->plannable()))->toBe(['crm']);
-    foreach (PlansForeignTasks::CAPABILITIES as $vorgang) {
-        expect(array_keys($register->plannableFor($vorgang)))->toBe(['crm']);
-    }
-    expect($gefragt)->toBe([]);
-
-    // Was das Register heute NICHT mehr fragt, und warum: `offers()` sagt in
-    // den ersten drei Lagen dasselbe `false`. Es misst richtig — nur kann
-    // niemand aus diesem `false` lesen, was zu tun ist.
-    expect($register->plannable()['crm']->offers(PlansForeignTasks::CAPABILITY_CREATE))
-        ->toBe($grund === null);
-
-    // BEIM VERSUCH: vier unterscheidbare Ausgaenge.
-    try {
-        $block = $register->plannable()['crm']->plan(1, 11, new TimeSpan(
-            '2026-11-17T09:00:00+01:00',
-            '2026-11-17T11:00:00+01:00',
-        ));
-        $fehler = null;
-    } catch (ForeignSourceFailed $e) {
-        $block = null;
-        $fehler = $e;
-    }
-
-    if ($grund === null) {
-        expect($fehler)->toBeNull()
-            ->and($block?->id)->toBe(42);
-    } else {
-        expect($block)->toBeNull()
-            ->and($fehler?->errorClass)->toBe($grund);
-    }
-})->with('lagen der nabe');
 
 /*
 |--------------------------------------------------------------------------
@@ -558,237 +377,4 @@ it('wirft tool_failed, wenn die Antwort kein Zeitblock ist', function () {
         // schickt jemanden suchen.
         ->and($fehler->getMessage())->toContain('starts_at')
         ->and($fehler->getMessage())->toContain('ends_at');
-});
-
-/*
-|--------------------------------------------------------------------------
-| Die schreibende Haelfte der Bruecken-Quelle
-|--------------------------------------------------------------------------
-*/
-
-it('plant eine fremde Aufgabe ein und schickt dabei genau vier Angaben', function () {
-    planungBereit();
-
-    AiBrain::shouldReceive('gateway')
-        ->once()
-        ->with(
-            PlansForeignTasks::CAPABILITY_CREATE,
-            [
-                'task_id' => '11',
-                'starts_at' => '2026-11-17T09:00:00+01:00',
-                'ends_at' => '2026-11-17T11:00:00+01:00',
-            ],
-            'peppermint-crm',
-        )
-        ->andReturn(['ok' => true, 'data' => [
-            'id' => 42,
-            'title' => 'Angebot Meier',
-            'starts_at' => '2026-11-17T09:00:00+01:00',
-            'ends_at' => '2026-11-17T11:00:00+01:00',
-            'kind' => 'crm_task',
-        ]]);
-
-    $quelle = new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM');
-
-    $block = $quelle->plan(1, 11, new TimeSpan(
-        '2026-11-17T09:00:00+01:00',
-        '2026-11-17T11:00:00+01:00',
-    ));
-
-    // `task_id` und nicht `ticket_id` oder `subject_id`: Der Name steht schon
-    // fest. Die Verwaltung plant Tickets und nimmt an ihrem schreibenden
-    // Aufgabenwerkzeug `task_id` entgegen — „Die Kennung des Tickets in DIESEM
-    // System". Ein zweiter Name waere eine Uebersetzung an der Stelle, an der
-    // dieses Paket keine haben darf.
-    expect($block->id)->toBe(42)
-        ->and($block->sourceKey)->toBe('crm');
-});
-
-it('verschiebt ueber die Blockkennung, nicht ueber die Aufgabe', function () {
-    planungBereit();
-
-    AiBrain::shouldReceive('gateway')
-        ->once()
-        ->with(
-            PlansForeignTasks::CAPABILITY_UPDATE,
-            [
-                'block_id' => '42',
-                'starts_at' => '2026-11-17T13:00:00+01:00',
-                'ends_at' => '2026-11-17T15:00:00+01:00',
-            ],
-            'peppermint-crm',
-        )
-        ->andReturn(['ok' => true, 'data' => [
-            'id' => 42,
-            'starts_at' => '2026-11-17T13:00:00+01:00',
-            'ends_at' => '2026-11-17T15:00:00+01:00',
-        ]]);
-
-    $block = (new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'))
-        ->move(1, 42, new TimeSpan('2026-11-17T13:00:00+01:00', '2026-11-17T15:00:00+01:00'));
-
-    // Ein Vorgang fuer „aendern" und „verschieben": Ein Block hat Beginn, Ende
-    // und Person und sonst nichts, worueber man streiten koennte. Wer eine
-    // Stunde nach hinten zieht, will nicht, dass dabei Titel, Teilnehmer und
-    // Serie mitgeschickt werden.
-    expect($block->startsAt)->toBe('2026-11-17T13:00:00+01:00');
-});
-
-it('traegt einen Block aus und erwartet dafuer keine Zeile zurueck', function () {
-    planungBereit();
-
-    AiBrain::shouldReceive('gateway')
-        ->once()
-        ->with(
-            PlansForeignTasks::CAPABILITY_DELETE,
-            ['block_id' => '42'],
-            'peppermint-crm',
-        )
-        // Erfolgreich und ohne Nutzlast — „was es nicht mehr gibt, kann nichts
-        // zurueckgeben". Eine Zeile zu verlangen waere hier der Fehler.
-        ->andReturn(['ok' => true]);
-
-    (new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'))->unplan(1, 42);
-
-    // Kommt die Methode ohne Wurf zurueck, ist der Block weg. Mehr gibt es
-    // nicht zu pruefen, und das ist Absicht.
-    expect(true)->toBeTrue();
-});
-
-it('plant keine Zeit fuer eine andere Person ein', function () {
-    planungBereit();
-
-    // Fail-closed, und zwar HIER und nicht drueben: Ein Aufruf, dessen
-    // Identitaet unterwegs verlorengeht, macht die Antwort WEITER statt enger
-    // (Bug #657 im Kalender). Beim Lesen hiesse das, fremde Aufgaben zu
-    // zeigen; beim Planen hiesse es, einem anderen Menschen Zeit in den
-    // Kalender zu schreiben — was die Weboberflaeche daneben auch nicht darf.
-    AiBrain::shouldReceive('gateway')->never();
-
-    $quelle = new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM');
-
-    try {
-        $quelle->plan(999, 11, new TimeSpan(
-            '2026-11-17T09:00:00+01:00',
-            '2026-11-17T11:00:00+01:00',
-        ));
-        $fehler = null;
-    } catch (ForeignSourceFailed $e) {
-        $fehler = $e;
-    }
-
-    // Und es wirft, statt stillzuhalten: Ein Schreibweg, der nichts tut und
-    // nichts sagt, hinterlaesst einen Block, den jemand angelegt zu haben
-    // GLAUBT und der nirgends existiert.
-    expect($fehler)->not->toBeNull()
-        ->and($fehler->errorClass)->toBe(SourceFailure::NOT_ALLOWED)
-        // Warten hilft hier nicht, und die Maske soll keine Wiederholung
-        // anbieten.
-        ->and((new SourceFailure('crm', $fehler->getMessage(), $fehler->errorClass))
-            ->mightPassByItself())->toBeFalse();
-});
-
-it('reicht die Fehlerklasse der Gegenstelle durch, statt leise nichts zu tun', function () {
-    planungBereit();
-
-    AiBrain::shouldReceive('gateway')->andReturn([
-        'ok' => false,
-        'error' => SourceFailure::NOT_ALLOWED,
-        'message' => 'Fuer „tasks.schedule.create" ist dieses System nicht freigeschaltet.',
-    ]);
-
-    try {
-        (new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'))->plan(1, 11, new TimeSpan(
-            '2026-11-17T09:00:00+01:00',
-            '2026-11-17T11:00:00+01:00',
-        ));
-        $fehler = null;
-    } catch (ForeignSourceFailed $e) {
-        $fehler = $e;
-    }
-
-    // „Nicht freigeschaltet" ist etwas anderes als „antwortet nicht", und der
-    // Unterschied entscheidet, was ein Mensch als naechstes tun kann — warten
-    // oder nachfragen. Und der TEXT der Gegenstelle reist mit: „Fehler" sagt
-    // niemandem etwas.
-    expect($fehler)->not->toBeNull()
-        ->and($fehler->errorClass)->toBe(SourceFailure::NOT_ALLOWED)
-        ->and($fehler->getMessage())->toContain('nicht freigeschaltet');
-});
-
-it('liest ok streng und haelt ein Zeichenketten-false nicht fuer Erfolg', function () {
-    planungBereit();
-
-    // `(bool) 'false' === true`. Gelesen als Erfolg kaeme eine leere Nutzlast
-    // durch, und daraus wuerde ein Block ohne Zeiten — der Fehler, gegen den
-    // `RemoteResult::fromArray()` streng liest.
-    AiBrain::shouldReceive('gateway')->andReturn(['ok' => 'false', 'data' => null]);
-
-    expect(fn () => (new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'))
-        ->plan(1, 11, new TimeSpan('2026-11-17T09:00:00+01:00', '2026-11-17T11:00:00+01:00')))
-        ->toThrow(ForeignSourceFailed::class);
-});
-
-it('misst am Faehigkeits-Register, welche Vorgaenge ein System anbietet', function () {
-    planungBereit();
-
-    // Gemessen, nicht konfiguriert: Verliert die Gegenseite die Faehigkeit
-    // oder wird die Freigabe entzogen, verschwindet der Knopf von selbst —
-    // ohne dass jemand an einen Schalter denken muss.
-    registerMeldet(['peppermint-crm'], [
-        PlansForeignTasks::CAPABILITY_CREATE,
-        PlansForeignTasks::CAPABILITY_UPDATE,
-    ]);
-
-    $quelle = new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM');
-
-    expect($quelle->offers(PlansForeignTasks::CAPABILITY_CREATE))->toBeTrue()
-        ->and($quelle->offers(PlansForeignTasks::CAPABILITY_UPDATE))->toBeTrue()
-        // Der Loeschweg ist drueben nicht da — und genau das ist die offene
-        // Frage 2 des Vorschlags (Bug #1480), nicht ein Fehler hier.
-        ->and($quelle->offers(PlansForeignTasks::CAPABILITY_DELETE))->toBeFalse()
-        // Ein Vorgang, der keiner der drei ist, bekommt hier `false` und
-        // keinen Wurf: Laut wird die eine Stelle, die eine Maske fragt.
-        ->and($quelle->offers('tasks.schedule.list'))->toBeFalse();
-});
-
-it('fragt dieselbe Frage innerhalb einer Anfrage nur einmal ueber die Leitung', function () {
-    planungBereit();
-
-    // Der {@see AnbieterMerker} haelt die Antwort fuer die Dauer EINER
-    // Anfrage. Ohne ihn kostete jede Quelle in einer Liste von drei Systemen
-    // drei Aufrufe je Vorgang, jeder mit der Zeitgrenze aus `gateway.timeout`
-    // — vorbelegt 20 Sekunden (Bug #1469).
-    AiBrain::shouldReceive('anbieterMitGrund')
-        ->once()
-        ->with(PlansForeignTasks::CAPABILITY_CREATE)
-        ->andReturn(anbieterAntwort([['slug' => 'peppermint-crm', 'key' => 'crm', 'label' => 'CRM']]));
-
-    AiBrain::shouldReceive('anbieterMitGrund')->andReturn(anbieterAntwort([]));
-
-    $eine = new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM');
-    $zwei = new BrueckenSubjektquelle('peppermint-manager', 'manager', 'Manager');
-
-    expect($eine->offers(PlansForeignTasks::CAPABILITY_CREATE))->toBeTrue()
-        ->and($eine->offers(PlansForeignTasks::CAPABILITY_CREATE))->toBeTrue()
-        ->and($zwei->offers(PlansForeignTasks::CAPABILITY_CREATE))->toBeFalse();
-});
-
-it('bietet ohne eingerichtete Bruecke nichts zum Planen an', function () {
-    Bruecke::vergessen();
-
-    // AI Brain selbst ist dieser Fall: Es hat das Paket, ohne die Bruecke
-    // einzurichten, weil es die Nabe ist. Kein Fehlerzustand, sondern der
-    // richtige Zustand.
-    //
-    // Hier steht ausdruecklich KEIN `shouldReceive(...)->never()`, und der
-    // Grund ist der Nachweis selbst: Die Fassade liesse sich in diesem Zustand
-    // nicht einmal stellen — `AiBrainManager` ist nicht aufloesbar
-    // („Unresolvable dependency … array $config", der Fall, den
-    // `Bruecke::eingerichtet()` im Klassenkopf beschreibt). Ein Aufruf ueber
-    // die Leitung ist hier nicht vermieden, er ist unmoeglich. Wer die
-    // Bruecken-Pruefung aus `offers()` entfernt, bekommt deshalb hier keinen
-    // leisen `false`, sondern einen Wurf — und der Test wird rot.
-    expect((new BrueckenSubjektquelle('peppermint-crm', 'crm', 'CRM'))
-        ->offers(PlansForeignTasks::CAPABILITY_CREATE))->toBeFalse();
 });

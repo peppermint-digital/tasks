@@ -8,7 +8,6 @@ use Peppermint\Tasks\Kinds\KindRegistry;
 use Peppermint\Tasks\Kinds\TaskKind;
 use Peppermint\Tasks\Priority\PriorityRegistry;
 use Peppermint\Tasks\Priority\TaskPriority;
-use Peppermint\Tasks\Sources\AnbieterMerker;
 use Peppermint\Tasks\Sources\MeldetQuellenAn;
 use Peppermint\Tasks\Sources\TaskSource;
 use Peppermint\Tasks\Sources\TaskSourceRegistry;
@@ -63,27 +62,6 @@ class TasksServiceProvider extends ServiceProvider
         ));
 
         $this->app->singleton(UrgencyEngine::class);
-
-        // `scoped` und AUSDRÜCKLICH nicht `singleton` (Bug #1469).
-        //
-        // Ein Singleton lebt so lange wie der Arbeiter. Unter Octane sind das
-        // Stunden — gemessen an AI Brain selbst ein Worker von 2 h 32 min, der
-        // einen Wert von vor zweieinhalb Stunden trug. Aus dem Merker für EINE
-        // Anfrage würde damit genau der Zwischenspeicher mit Frist, den
-        // `GatewayClient::providers()` in der Brücke begründet ablehnt — nur
-        // ohne Frist: Ein neu angebundenes System erschiene verspätet, ein
-        // abgeschaltetes wirkte nach.
-        //
-        // Laravel verwirft `scoped`-Bindungen zwischen Octane-Anfragen; das
-        // ist der Zweck dieser Bindungsart und der einzige Grund, warum der
-        // Merker hier liegen darf. Dasselbe gilt für den zweiten langlebigen
-        // Prozess, den ein Produkt hat: Der Warteschlangen-Arbeiter ruft
-        // zwischen zwei Aufgaben ebenfalls `forgetScopedInstances()`
-        // (`QueueServiceProvider`).
-        //
-        // Wer daraus ein `singleton()` macht, weil es „dasselbe in schneller"
-        // aussieht, hebt die Begründung der Brücke auf.
-        $this->app->scoped(AnbieterMerker::class);
     }
 
     public function boot(): void
@@ -169,22 +147,19 @@ class TasksServiceProvider extends ServiceProvider
      * Die Quellen — mit einem Weg mehr als die uebrigen Register.
      *
      * Ein Eintrag darf hier auch ein {@see MeldetQuellenAn} sein und MEHRERE
-     * Quellen anmelden. Das ist noetig, weil erst zur Laufzeit feststeht, wie
-     * viele es gibt: Welche Systeme auf einen Vorgang antworten, sagt das
-     * Faehigkeits-Register in AI Brain.
+     * Quellen anmelden — fuer ein Produkt, bei dem erst zur Laufzeit
+     * feststeht, wie viele es gibt.
      *
-     * Der Aufruf geht dabei ueber die Leitung — getragen wird das davon, dass
-     * dieses Register LAZY aufgeloest wird: Wer keine Quellen braucht, zahlt
-     * nichts. Deshalb steht die Anmeldung hier und nicht in `boot()`, das bei
+     * Getragen wird das davon, dass dieses Register LAZY aufgeloest wird: Wer
+     * keine Quellen braucht, zahlt nichts. Deshalb steht die Anmeldung hier und nicht in `boot()`, das bei
      * jedem Konsolenbefehl laeuft.
      *
      * ## `scoped` und nicht `singleton` (Bug #1479)
      *
      * Bis zum 17.11.2026 stand hier `singleton()`, begruendet mit genau der
      * Ersparnis im Absatz darueber. Die Begruendung war richtig und hat nur
-     * den AUFWAND betrachtet, nicht den INHALT: Was angemeldet wird, haengt am
-     * angemeldeten Nutzer, denn {@see Sources\BrueckenSubjektquellen::melden()}
-     * fragt erst die Wache und liefert ohne Person null Quellen.
+     * den AUFWAND betrachtet, nicht den INHALT: Was ein Anmelder meldet, kann
+     * am angemeldeten Nutzer haengen — ohne Person meldet er null Quellen.
      *
      * Unter PHP-FPM war das folgenlos — der Container wird je Anfrage neu
      * gebaut. Unter Octane lebt ein Singleton so lange wie der Arbeiter, und
@@ -202,17 +177,11 @@ class TasksServiceProvider extends ServiceProvider
      *
      * `scoped()` ist genau dafuer da — Laravel verwirft diese Bindungen
      * zwischen Octane-Anfragen (`forgetScopedInstances()`) und ebenso zwischen
-     * zwei Aufgaben des Warteschlangen-Arbeiters. Dieselbe Bindungsart wie beim
-     * {@see Sources\AnbieterMerker} in `register()`, und aus derselben
-     * Familie von Gruenden.
+     * zwei Aufgaben des Warteschlangen-Arbeiters.
      *
-     * Die Kostenfrage bleibt damit beantwortet, nur anders: Der Anmelder fragt
-     * je Anfrage neu ueber die Leitung — zusammen mit dem Merker ist das genau
-     * EIN Aufruf je Vorgang und Anfrage, und nicht je Aufloesung des Registers.
+     * Die Kostenfrage bleibt damit beantwortet, nur anders: Der Anmelder wird
+     * einmal je Anfrage gefragt, und nicht je Aufloesung des Registers.
      * Festgenagelt in `tests/Feature/RegisterLebensdauerTest.php`.
-     *
-     * Ein Fehlschlag beim Fragen ist eine leere Liste und keine Ausnahme (so
-     * sagt es `AiBrain::providers()` zu) — die eigenen Quellen bleiben.
      *
      * @param  array<int, class-string>  $classes
      */

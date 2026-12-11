@@ -38,8 +38,7 @@ use Peppermint\Tasks\Exceptions\ForeignSourceFailed;
  * less often is the one that drifts.
  *
  * Everything the shape carries beyond the fixed fields travels in `extra`,
- * unfiltered — exactly as in {@see BrueckenSubjektquelle::uebersetzen()}: what
- * leaves the neighbour's house is the neighbour's decision, in its own
+ * unfiltered: what leaves the neighbour's house is the neighbour's decision, in its own
  * answering tool. A list of permitted fields here would be a second filter at
  * the wrong place, and every new display field would need a package release.
  */

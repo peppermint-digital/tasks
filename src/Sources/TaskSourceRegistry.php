@@ -64,12 +64,12 @@ class TaskSourceRegistry
      *
      * Eine Quelle, die nie angemeldet wurde, fehlt in jeder Liste, ohne eine
      * Spur zu hinterlassen. Gemessen am 19.11.2026 mit dem echten Client: Ist
-     * die Nabe beim Aufbau weg, steht keine Brückenquelle im Register — und
+     * die Gegenstelle beim Aufbau weg, steht ihre Quelle nicht im Register — und
      * `harvest()` meldete daraufhin `complete`, mit leerem `failures`. Das ist
      * nicht bloß ein fehlender Grund, sondern eine falsche Behauptung: „das
      * ist alles", wo niemand gefragt werden konnte.
      *
-     * Wer anmeldet (heute {@see BrueckenSubjektquellen::melden()}), meldet
+     * Wer anmeldet ({@see MeldetQuellenAn}), meldet
      * deshalb hier, WAS nicht gefragt werden konnte. `harvest()` und
      * `collectForSubject()` tragen es in ihre Antwort, und `complete()` ist
      * dann falsch — so wie bei einer Quelle, die beim Ernten nicht antwortet.
@@ -202,10 +202,9 @@ class TaskSourceRegistry
      *
      * Until 19.11.2026 this method was built on `available()`, and
      * `plannableFor()` filtered over {@see PlansForeignTasks::offers()}. Both
-     * ask the hub's register, and the bridge maps FOUR distinguishable states
-     * onto ONE empty list there — hub unreachable, hub answers with an error,
-     * grant missing, capability really not offered
-     * (`ai-brain-bridge/src/Gateway/GatewayClient.php`, `providers()`). A
+     * asked over the wire, and that mapped FOUR distinguishable states onto
+     * ONE empty list — other side unreachable, answers with an error, grant
+     * missing, capability really not offered. A
      * check before the deed over that path turned three different reasons
      * into "not plannable", and the planning mask had explicitly decided on
      * four reasons and four sentences: `unreachable` means wait,

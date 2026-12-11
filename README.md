@@ -263,7 +263,7 @@ the split:
 | Application | How it calls |
 |---|---|
 | AI Brain (hub) | its own product gateway |
-| a product | the bridge (`AiBrain::gateway(...)`) |
+| a product | the other product, directly |
 | anything else | something else |
 
 Were the way inside the source, the source would exist once per application.
@@ -280,10 +280,8 @@ Whatever the way, the ANSWER is read in one place: `RemoteResult::fromArray()`
 turns the four keys `ok`, `data`, `message`, `error` into an object, and
 `rows()` hands out the rows — unpacking an envelope (`{count, data}`) rather
 than insisting on the bare list the contract promises, because the strict
-reading punishes the reader for the writer's mistake. The subject source over
-the bridge reads its answer the same way (#9809); it used to take the four keys
-apart by hand, and a second place where a misplaced `??` turns a failure into a
-quiet success is exactly one too many.
+reading punishes the reader for the writer's mistake. A second place where a misplaced `??`
+turns a failure into a quiet success is exactly one too many.
 
 `ok` is the one field read strictly: only a real `true` counts. `(bool)` would
 be the trap, not the convenience — `(bool) 'false'` is `true`, so a system
@@ -378,17 +376,11 @@ in `ok` and contributes nothing. Without it, "answered and had nothing" and
 "was never asked" look the same one level up — which is the distinction all of
 this is for.
 
-**When the hub itself fails while sources are being registered**, the harvest
-carries that under the key `nabe` (`BrueckenSubjektquellen::NABE`) — the
-broker, not a system. Until 0.18.0 the key was `ai-brain`, which collided with
-the Manager's own `ai-brain` task source (Bug #1523). A mask that shows the
-failure looks its name up by that key; the key is not a display text.
-
-That failure is left out when the harvest skipped sources and asked none —
-`skip` naming every key of the register means "only what I bring myself", and
-the hub does not matter to that answer. An empty register with no skipped
-source still reports it: that is exactly the case where the hub failure is the
-whole story.
+**When a source could not even be registered** (its other side was not
+reachable), the registrar says so with `failedToRegister()`, and the harvest
+carries it as a failure. It is left out when the harvest skipped sources and
+asked none — `skip` naming every key of the register means "only what I bring
+myself". An empty register with no skipped source still reports it.
 
 `collect()` keeps its old shape — the hub calls it, and nothing there should
 change because a form needed more detail. It asks `harvest()` for its answer and
@@ -577,114 +569,33 @@ Three things follow, and all three are why it is not the other way round:
 would make this package the place where three vocabularies are reconciled —
 the same mistake as translating status words, and for the same reason.
 
-### Asking the other products: one source per answering system
+### Other products: not over the hub
+
+Since 11/12/2026 (pm #11321) this package no longer asks other PRODUCTS through
+AI Brain: `BrueckenSubjektquelle`, `BrueckenSubjektquellen` and `AnbieterMerker`
+are gone. Products talk to each other directly. A product that wants to show a
+neighbour's tasks writes a `TaskSource` (or uses `RemoteTaskSource` with its own
+transport) and names it in `config/tasks.php`:
 
 ```php
-// config/tasks.php — the one place a product names its sources.
 'sources' => [
-    App\Tasks\Sources\AiBrainTaskSource::class,     // a single source, as before
-    Peppermint\Tasks\Sources\BrueckenSubjektquellen::class,  // "go and ask"
+    App\Tasks\Sources\AiBrainTaskSource::class,   // a single source
 ],
 ```
 
 A **class name, never a closure**: `config:cache` runs on every deploy and
-cannot serialise one. Colours and guard come from a container binding in the
-product, the same way the calendar binds `BrainCalendarSources('web')` — and for
-the second reason stated there too: a binding can be replaced in a test, a `new`
-at the call site cannot, and such a test "would keep reporting green while
-checking nothing".
-
-Colours are keyed by the **short key** (`['manager' => '#f59e0b']`), because that
-map already exists as `config('calendar.source_colours')`. A colour marks the
-SYSTEM, not the feature — the same system should look the same in the calendar
-grid and in a task list. Pass the existing map; do not grow a second one. No map
-is a fine answer: `colour()` returning null means "the application decides",
-which beats an invented colour standing next to an established one.
-
-An entry may now also be a `MeldetQuellenAn` and register SEVERAL sources,
-because how many there are is only known at runtime. The alternative was a thin
-subclass per neighbour: three products with two neighbours each is six classes
-doing the same thing.
-
-The register is resolved lazily, and the registrar asks the guard **before** the
-wire: a console command, a queue job and an anonymous request get an empty list
-without any HTTP call. Not out of thrift — without a person there is nobody
-whose foreign tasks are meant. Same order as
-`Peppermint\Calendar\Sources\BrainCalendarSources`; the guard is nameable,
-because a product can have several (`new BrueckenSubjektquellen([], 'web')`).
-
-That guard is also what makes the register's **content user-dependent**, and so
-the binding is `scoped()` and not `singleton()` (Bug #1479, fixed 17/11/2026).
-A singleton lives as long as the worker under Octane, and then a first request
-without a login freezes the empty list for every later request of that worker,
-while a change of person shows the second one the list built for the first —
-both silently. It is a correctness bug, not a confidentiality one: a source
-carries slug, label and colour, and tasks are still fetched per `userId`. Under
-PHP-FPM it never surfaced, because the container is rebuilt per request.
-
-The cost that `singleton()` was chosen for is still answered, just differently:
-the registrar asks over the wire once per request instead of once per worker,
-which together with the memo is exactly **one call per capability per request**
-— not one per resolution of the register. `tests/Feature/RegisterLebensdauerTest.php`
-nails all three down: the trap, the change of person, and the count.
-
-A failure asking is an empty list, not an exception: the product's own sources
-stay.
-
-Who answers is **measured, not configured**: `AiBrain::providers()` asks the
-capability register in Brain. A product that joins appears by itself; one that
-loses the capability disappears — nobody has to remember a switch. Its own
-system is never in that list, and neither is a system this one may not call, so
-the grant list is not kept twice.
-
-Asked **once per request**, not once per caller. `isAvailable()` asks the
-capability register too — the check belongs there, because time passes between
-"registered" and "asked" — and a mask needing both `forPersons()` and
-`forSubjects()` used to pay six calls per page load, each with the gateway
-timeout (20 s by default). `Sources\AnbieterMerker` holds the answer for the
-duration of ONE request, which brings that to two (Bug #1469).
-
-That is a memo, not a cache with a TTL, and the difference is the whole point:
-`GatewayClient::providers()` refuses a cache in the bridge because a newly
-connected system would appear late and a disabled one would linger. Neither
-happens here — the next request asks again. The memo's binding is therefore
-`scoped()` and never `singleton()` too: under Octane a singleton lives as long
-as the worker, which would be exactly the cache the bridge rejects, only
-without the TTL.
-
-One source per answering system, because each gets its own chip. Which system
-said what is content: the status words of three systems are not the same, and
-merging them under one heading would claim an equality that does not exist.
-
-`peppermint/ai-brain-bridge` is a `suggest`, not a `require` — same promise as
-the calendar bridge. Without it the package works and there are simply no
-foreign sources; `BrueckenSubjektquelle` is then never loaded, because
-autoloading is lazy.
-
-This replaces the shape it would otherwise have taken: three products with two
-neighbours each is six hand-written classes doing the same thing. That exact
-thing stood in the mailbox package — five hand-written sources across two
-products, four of them identical — until `BridgeWerkzeugquelle` replaced them.
+cannot serialise one. An entry may also be a `MeldetQuellenAn` and register
+SEVERAL sources, for when how many there are is only known at runtime. What it
+registers may depend on the person logged in — which is why the register is
+bound `scoped()` and not `singleton()` (Bug #1479): under Octane a singleton
+would carry one request's list into the next.
+`tests/Feature/RegisterLebensdauerTest.php` nails that down.
 
 ### One system, one entry — and the questions it answers are measured
 
 `supportsPerson()` defaults to true, so no existing source has to say anything.
-`BrueckenSubjektquelle` used to say a flat false, with this reason: "my tasks
-over there already flows product → Brain → product, and a second path to the
-same rows would be a second truth to keep in step."
-
-**That premise was measured on 13.11.2026 (#9887) and does not hold.** The hub
-COLLECTS the tasks of every connected product, but no product receives that
-collection: the Manager's own Brain source asks `list-tasks-tool` — the hub's
-own tasks — not `list-product-tasks-tool`. The path product → Brain exists;
-product → product did not. So the person question simply had no answer, and a
-planning mask asking "which system, then which task" could only ever offer its
-own tasks.
-
-Both halves therefore live in **one** source per system, and both are facts
-about that system rather than about the class: the registrar asks the capability
-register for `tasks.subject.list` AND for `tasks.list`, registers the union, and
-passes each answer in as a value.
+A system that answers the person question and the subject question is still
+**one** source.
 
 Not two sources side by side, and this is not taste: the registry holds one
 source per key, and both halves derive their key from the same system identity.
@@ -692,13 +603,6 @@ A second source per system silently replaced the first — measured in the
 Manager, `forSubjects()` went empty and four tests of a feature shipped that
 same day died without a word. `register()` now refuses a taken key
 (`SourceKeyTaken`, Bug #1466) rather than letting that happen quietly again.
-
-The flags are **values, not live lookups**, and that matters beyond tidiness: a
-mask draws its system list before anything is asked. The calendar package's
-`TaskSourcePicker` deliberately has no loading and no failure state, and its
-docblock grounds that in the list being local. A source that went to the wire
-while the page is being drawn would take that assurance away — and the component
-has nowhere to show the failure.
 
 A source that does not answer the person question is still neither asked in
 `collect()` nor listed in `forPersons()`. An always-empty chip is not a small
@@ -735,14 +639,13 @@ questions, two natures:
 | "can one plan into this system at all?" | local, static | `instanceof PlansForeignTasks` — cannot fail |
 | "did it work?" | remote, dynamic | the attempt — `plan()` / `move()` / `unplan()` throw `ForeignSourceFailed` with the other side's error class |
 
-Over the bridge, an unreachable hub, an error answer, a missing grant and a
-capability that is really not offered all come back from `providers()` as the
-same empty list. A mask that filtered by `offers()` before drawing turned three
+An unreachable system, an error answer, a missing grant and a capability that is
+really not offered easily end up as the same empty list. A mask that filtered by `offers()` before drawing turned three
 reasons into "not offered" — and `unreachable` means wait, `not_allowed` means
 fetch somebody. So the list is static, and the reason arrives with the attempt.
 `offers()` stays, for "does the other side offer this right now"; it is just not
 a question to ask before drawing. For the same reason `plannable()` is built on
-`all()`, not on `available()` — `isAvailable()` asks the same register.
+`all()`, not on `available()` — `isAvailable()` may go over the wire too.
 
 Three capabilities, not one — `tasks.schedule.create`, `.update`, `.delete`.
 The Verwaltung is why: it has `UpdateTaskTool` and `DeleteTaskTool` and no
